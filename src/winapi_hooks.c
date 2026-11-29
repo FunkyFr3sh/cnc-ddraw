@@ -923,8 +923,66 @@ HWND WINAPI fake_SetParent(HWND hWndChild, HWND hWndNewParent)
     return real_SetParent(hWndChild, hWndNewParent);
 }
 
+/* heroes2_hack: HoMM2 draws its colour cursor into the back buffer only while
+   flushing a dirty rect, then removes it again. Its WM_PAINT handler blits
+   exactly rcPaint, so forcing rcPaint to the whole screen makes every small
+   update (e.g. a menu animation) overwrite the cursor with cursor-less pixels.
+   With this hack the dirty rect is kept: InvalidateRect maps the game's rect
+   (game coordinates) to the real client area, BeginPaint maps it back. */
+static BOOL heroes2_paint_active(HWND hWnd)
+{
+    return g_config.heroes2_hack && g_ddraw.ref && g_ddraw.width && g_ddraw.height && g_ddraw.hwnd &&
+        g_ddraw.hwnd == hWnd && g_ddraw.render.scale_w > 0 && g_ddraw.render.scale_h > 0;
+}
+
+BOOL WINAPI fake_InvalidateRect(HWND hWnd, const RECT* lpRect, BOOL bErase)
+{
+    if (lpRect && heroes2_paint_active(hWnd))
+    {
+        RECT rc;
+        rc.left = g_ddraw.render.viewport.x + (LONG)floorf(lpRect->left * g_ddraw.render.scale_w);
+        rc.top = g_ddraw.render.viewport.y + (LONG)floorf(lpRect->top * g_ddraw.render.scale_h);
+        rc.right = g_ddraw.render.viewport.x + (LONG)ceilf(lpRect->right * g_ddraw.render.scale_w);
+        rc.bottom = g_ddraw.render.viewport.y + (LONG)ceilf(lpRect->bottom * g_ddraw.render.scale_h);
+
+        return real_InvalidateRect(hWnd, &rc, bErase);
+    }
+
+    return real_InvalidateRect(hWnd, lpRect, bErase);
+}
+
 HDC WINAPI fake_BeginPaint(HWND hWnd, LPPAINTSTRUCT lpPaint)
 {
+    if (lpPaint && heroes2_paint_active(hWnd))
+    {
+        HDC result = real_BeginPaint(hWnd, lpPaint);
+
+        if (result)
+        {
+            RECT* r = &lpPaint->rcPaint;
+            LONG left = (LONG)floorf((r->left - g_ddraw.render.viewport.x) * g_ddraw.render.unscale_w);
+            LONG top = (LONG)floorf((r->top - g_ddraw.render.viewport.y) * g_ddraw.render.unscale_h);
+            LONG right = (LONG)ceilf((r->right - g_ddraw.render.viewport.x) * g_ddraw.render.unscale_w);
+            LONG bottom = (LONG)ceilf((r->bottom - g_ddraw.render.viewport.y) * g_ddraw.render.unscale_h);
+
+            r->left = max(left, 0);
+            r->top = max(top, 0);
+            r->right = min(right, (LONG)g_ddraw.width);
+            r->bottom = min(bottom, (LONG)g_ddraw.height);
+
+            /* nothing inside the game area (e.g. only the black bars): full repaint */
+            if (r->right <= r->left || r->bottom <= r->top)
+            {
+                r->left = 0;
+                r->top = 0;
+                r->right = g_ddraw.width;
+                r->bottom = g_ddraw.height;
+            }
+        }
+
+        return result;
+    }
+
     if (g_ddraw.ref && g_ddraw.width && g_ddraw.hwnd && g_ddraw.hwnd == hWnd && lpPaint)
     {
         HDC result = real_BeginPaint(hWnd, lpPaint);

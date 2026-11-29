@@ -20,6 +20,25 @@
 
 LONG g_dds_gdi_handles;
 
+/* heroes2_hack: fraction of identical 8-bit pixels in rect r between two surfaces */
+static float heroes2_match(IDirectDrawSurfaceImpl* a, IDirectDrawSurfaceImpl* b, RECT* r)
+{
+    unsigned char* pa = (unsigned char*)dds_GetBuffer(a);
+    unsigned char* pb = (unsigned char*)dds_GetBuffer(b);
+    int same = 0, total = 0;
+
+    if (!pa || !pb || a->bpp != 8 || b->bpp != 8 ||
+        r->right > (LONG)a->width || r->bottom > (LONG)a->height ||
+        r->right > (LONG)b->width || r->bottom > (LONG)b->height)
+        return 0.0f;
+
+    for (int y = r->top; y < r->bottom; y++)
+        for (int x = r->left; x < r->right; x++, total++)
+            same += pa[y * a->pitch + x] == pb[y * b->pitch + x];
+
+    return total ? (float)same / total : 0.0f;
+}
+
 HRESULT dds_AddAttachedSurface(IDirectDrawSurfaceImpl* This, IDirectDrawSurfaceImpl* lpDDSurface)
 {
     if (lpDDSurface)
@@ -94,6 +113,56 @@ HRESULT dds_Blt(
     {
         //dbg_print_rect("lpDestRect", lpDestRect);
         dst_rect = *lpDestRect;
+    }
+
+    /* Heroes of Might and Magic II (HEROES2W) */
+    if (g_config.heroes2_hack && lpSrcRect && src_surface && (This->caps & DDSCAPS_PRIMARYSURFACE))
+    {
+        /* The game always passes the whole window (screen coords) as the
+           destination and uses inclusive right/bottom in the source rect.
+           While the hero moves, its offscreen surface has no frame (left
+           border, vine column, top/bottom borders), so those frames must
+           only refresh the 448x448 adventure-map area. */
+        if (src_surface->width == This->width && src_surface->height == This->height)
+        {
+            /* inclusive -> exclusive */
+            src_rect.right = min(src_rect.right + 1, (LONG)src_surface->width);
+            src_rect.bottom = min(src_rect.bottom + 1, (LONG)src_surface->height);
+
+            RECT view = { 16, 16, 464, 464 };   /* adventure map area           */
+            RECT left = { 0, 24, 16, 456 };     /* left border */
+            RECT edge = { 624, 16, 640, 464 };  /* far-right border             */
+
+            /* frameless source = left border missing, but still the adventure
+               screen (far-right border unchanged) */
+            BOOL frameless =
+                heroes2_match(src_surface, This, &left) < 0.5f &&
+                heroes2_match(src_surface, This, &edge) > 0.9f;
+
+            if (frameless)
+            {
+                BOOL full =
+                    src_rect.left == 0 && src_rect.top == 0 &&
+                    src_rect.right == src_surface->width &&
+                    src_rect.bottom == src_surface->height;
+
+                /* full refresh: the side panel (x 480..640, y 16..464) is valid,
+                   copy it too; frame strips are left as they are on screen */
+                if (full)
+                {
+                    blt_clean(
+                        dds_GetBuffer(This), 480, 16, 160, 448, This->pitch,
+                        dds_GetBuffer(src_surface), 480, 16, src_surface->pitch,
+                        This->bpp);
+                }
+
+                /* always refresh the whole map area, never just the game's rect */
+                src_rect = view;
+            }
+
+            /* copy 1:1 to the same position, never stretch */
+            dst_rect = src_rect;
+        }
     }
 
     int src_w = src_rect.right - src_rect.left;
