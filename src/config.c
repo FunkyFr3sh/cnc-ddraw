@@ -117,6 +117,7 @@ void cfg_load()
     GET_BOOL(g_config.sirtech_hack, "sirtech_hack", FALSE);
     GET_BOOL(g_config.flightsim98_hack, "flightsim98_hack", FALSE);
     GET_BOOL(g_config.darkcolony_hack, "darkcolony_hack", FALSE);
+    GET_BOOL(g_config.heroes2_hack, "heroes2_hack", FALSE);
     
     GameHandlesClose = GameHandlesClose || g_config.infantryhack;
 
@@ -1111,6 +1112,7 @@ static void cfg_create_ini()
             "; Heroes of Might and Magic II:  The Succession Wars\n"
             "[HEROES2W]\n"
             "adjmouse=true\n"
+            "heroes2_hack=true\n"
             "game_handles_close=true\n"
             "keytogglefullscreen2=0x73\n"
             "\n"

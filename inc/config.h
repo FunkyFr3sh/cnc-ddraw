@@ -107,6 +107,7 @@ typedef struct CNCDDRAWCONFIG
     BOOL sirtech_hack;
     BOOL flightsim98_hack;
     BOOL darkcolony_hack;
+    BOOL heroes2_hack;
 
 } CNCDDRAWCONFIG;
 
